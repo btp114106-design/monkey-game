@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <title>猴子香蕉大作戰 - 國小一年級學習版</title>
+    <style>
+        :root {
+            --forest-dark: #1a3c15;
+            --wood-brown: #8b4513;
+            --banana-yellow: #f1c40f;
+        }
+        body {
+            margin: 0;
+            background-color: var(--forest-dark);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            color: white;
+            font-family: 'Microsoft JhengHei', sans-serif;
+            overflow: hidden;
+        }
+        /* 側邊計分板：完全移到畫面外 */
+        .ui-wrapper {
+            display: flex;
+            gap: 20px;
+            align-items: flex-start;
+        }
+        #side-panel {
+            background: rgba(0,0,0,0.8);
+            padding: 25px;
+            border-radius: 20px;
+            border: 4px solid var(--wood-brown);
+            min-width: 180px;
+            text-align: center;
+            box-shadow: 0 8px 16px rgba(0,0,0,0.5);
+        }
+        .stat-item {
+            margin-bottom: 25px;
+        }
+        .label { font-size: 18px; color: #ffeb3b; font-weight: bold; margin-bottom: 5px; }
+        .value { font-size: 42px; font-weight: bold; text-shadow: 2px 2px 0 #000; }
+        
+        /* 遊戲畫布 */
+        canvas {
+            border: 8px solid #5d3a1a;
+            border-radius: 15px;
+            background: linear-gradient(#4a7c44 0%, #1a3c15 100%);
+            box-shadow: 0 0 40px rgba(0,0,0,0.6);
+        }
+
+        /* 暫停與提示遮罩 */
+        #overlay {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            display: none;
+            justify-content: center;
+            align-items: center;
+            background: rgba(0,0,0,0.6);
+            border-radius: 15px;
+            z-index: 10;
+        }
+        #overlay-text { font-size: 50px; font-weight: bold; color: #ffff00; text-align: center; }
+
+        .controls {
+            font-size: 14px;
+            background: rgba(255,255,255,0.1);
+            padding: 10px;
+            border-radius: 10px;
+            line-height: 1.8;
+            margin-top: 20px;
+        }
+        kbd { background: #333; padding: 2px 6px; border-radius: 4px; border: 1px solid #777; }
+    </style>
+</head>
+<body>
+
+    <div class="ui-wrapper">
+        <div id="side-panel">
+            <div class="stat-item">
+                <div class="label">❤️ 生命值</div>
+                <div class="value" id="hp" style="color: #ff6b6b;">3</div>
+            </div>
+            <div class="stat-item">
+                <div class="label">🍌 籃子香蕉</div>
+                <div class="value" id="collected" style="color: var(--banana-yellow);">0</div>
+            </div>
+            <div class="stat-item">
+                <div class="label">🌳 目前關卡</div>
+                <div class="value" id="level" style="color: #4ade80;">1</div>
+            </div>
+            <div class="controls">
+                <kbd>P</kbd> 暫停遊戲<br>
+                <kbd>←↑↓→</kbd> 控制猴子<br>
+                <kbd>空白鍵</kbd> 投擲小石頭
+            </div>
+        </div>
+
+        <div style="position: relative;">
+            <canvas id="gameCanvas"></canvas>
+            <div id="overlay"><div id="overlay-text">休息一下</div></div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const hpDisp = document.getElementById('hp');
+        const collDisp = document.getElementById('collected');
+        const lvlDisp = document.getElementById('level');
+        const overlay = document.getElementById('overlay');
+        const overlayText = document.getElementById('overlay-text');
+
+        canvas.width = 800;
+        canvas.height = 600;
+
+        let level = 1;
+        let hp = 3;
+        let collectedCount = 0;
+        let targetCount = 10;
+        let gameOver = false;
+        let isPaused = false;
+        const keys = {};
+
+        // --- 繪製參考圖樣的香蕉 ---
+        function drawBanana(x, y, angle, scale = 1.6) {
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(angle);
+            ctx.scale(scale, scale);
+            
+            // 香蕉皮 (更彎的弧度)
+            ctx.fillStyle = '#f1c40f';
+            ctx.beginPath();
+            ctx.moveTo(-15, 0);
+            ctx.quadraticCurveTo(0, -18, 18, -3); // 外弧
+            ctx.quadraticCurveTo(0, 8, -15, 0);   // 內弧
+            ctx.fill();
+
+            // 黑色蒂頭 (如圖中的黑色小塊)
+            ctx.fillStyle = '#222';
+            ctx.beginPath();
+            ctx.arc(17, -5, 3.5, 0, Math.PI * 2); 
+            ctx.fill();
+
+            // 底部黑點
+            ctx.beginPath();
+            ctx.arc(-16, 0, 2.5, 0, Math.PI * 2);
+            ctx.fill();
+            
+            ctx.restore();
+        }
+
+        // --- 繪製參考圖樣的愛心臉猴子 ---
+        const player = {
+            x: 120, y: 300,
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+                
+                // 1. Q捲長尾巴
+                ctx.strokeStyle = '#8b4513';
+                ctx.lineWidth = 5;
+                ctx.beginPath();
+                ctx.moveTo(-10, 20);
+                ctx.bezierCurveTo(-45, 45, -50, -10, -30, 0);
+                ctx.stroke();
+
+                // 2. 竹編籃子
+                ctx.fillStyle = '#cd853f';
+                ctx.fillRect(-35, 0, 25, 30);
+                ctx.strokeStyle = '#5d3a1a';
+                ctx.strokeRect(-35, 0, 25, 30);
+                
+                // 【籃內香蕉數量顯示】每集滿3根疊一層
+                for(let i=0; i<collectedCount; i++) {
+                    let row = Math.floor(i/3);
+                    let col = i%3;
+                    drawBanana(-30 + (col*8), 5 - (row*6), -0.2, 0.4);
+                }
+
+                // 3. 身體與淺色肚子
+                ctx.fillStyle = '#a0522d';
+                ctx.beginPath();
+                ctx.ellipse(0, 20, 18, 28, 0, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.fillStyle = '#e0ac69'; // 如圖的淺色
+                ctx.beginPath();
+                ctx.arc(0, 25, 12, 0, Math.PI * 2);
+                ctx.fill();
+
+                // 4. 頭部與「愛心形」臉部
+                ctx.fillStyle = '#8b4513';
+                ctx.beginPath(); ctx.arc(10, -20, 25, 0, Math.PI * 2); ctx.fill();
+                
+                // 淺色臉 (兩個圓交疊成心形)
+                ctx.fillStyle = '#e0ac69';
+                ctx.beginPath(); ctx.arc(0, -18, 16, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(20, -18, 16, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.ellipse(10, -10, 20, 14, 0, 0, Math.PI * 2); ctx.fill();
+
+                // 5. 眼睛、微笑、腮紅
+                ctx.fillStyle = 'black';
+                ctx.beginPath(); ctx.arc(3, -18, 3.5, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(17, -18, 3.5, 0, Math.PI * 2); ctx.fill();
+                // 微笑
+                ctx.strokeStyle = 'black'; ctx.lineWidth = 2;
+                ctx.beginPath(); ctx.arc(10, -12, 5, 0.2, Math.PI - 0.2); ctx.stroke();
+                // 腮紅
+                ctx.fillStyle = 'rgba(255, 100, 100, 0.5)';
+                ctx.beginPath(); ctx.arc(-5, -12, 6, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(25, -12, 6, 0, Math.PI * 2); ctx.fill();
+                
+                // 6. 圓耳
+                ctx.fillStyle = '#8b4513';
+                ctx.beginPath(); ctx.arc(-15, -28, 10, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(35, -28, 10, 0, Math.PI * 2); ctx.fill();
+                ctx.fillStyle = '#e0ac69';
+                ctx.beginPath(); ctx.arc(-15, -28, 6, 0, Math.PI * 2); ctx.fill();
+                ctx.beginPath(); ctx.arc(35, -28, 6, 0, Math.PI * 2); ctx.fill();
+
+                ctx.restore();
+            }
+        };
+
+        // --- 核心邏輯 ---
+        let stones = [];
+        let bananas = [];
+
+        window.addEventListener('keydown', e => {
+            keys[e.code] = true;
+            if (e.code === 'KeyP') togglePause();
+            if (e.code === 'Space' && !gameOver && !isPaused) {
+                stones.push({ x: player.x + 30, y: player.y - 20, speed: 6.5 });
+            }
+        });
+        window.addEventListener('keyup', e => keys[e.code] = false);
+
+        function togglePause() {
+            if (gameOver) return;
+            isPaused = !isPaused;
+            overlay.style.display = isPaused ? 'flex' : 'none';
+            if (!isPaused) requestAnimationFrame(draw);
+        }
+
+        function spawnBanana() {
+            if (!gameOver && !isPaused) {
+                // 國小一年級友善速度 (非常慢)
+                const s = 0.6 + (level * 0.4);
+                bananas.push({
+                    x: canvas.width + 100,
+                    y: Math.random() * (canvas.height - 150) + 75,
+                    speed: s + Math.random() * 0.4,
+                    state: 'falling',
+                    angle: Math.random() * 0.3
+                });
+            }
+            setTimeout(spawnBanana, 2800 - (level * 300));
+        }
+
+        function update() {
+            if (gameOver || isPaused) return;
+
+            if (keys['ArrowUp'] && player.y > 80) player.y -= 5;
+            if (keys['ArrowDown'] && player.y < canvas.height - 80) player.y += 5;
+            if (keys['ArrowLeft'] && player.x > 60) player.x -= 5;
+            if (keys['ArrowRight'] && player.x < canvas.width / 2) player.x += 5;
+
+            stones.forEach((s, si) => {
+                s.x += s.speed;
+                if (s.x > canvas.width) stones.splice(si, 1);
+            });
+
+            bananas.forEach((b, bi) => {
+                if (b.state === 'falling') {
+                    b.x -= b.speed;
+                    // 碰撞判定 (稍微加大範圍以友善幼童)
+                    if (Math.hypot(b.x - player.x, b.y - player.y) < 55) {
+                        bananas.splice(bi, 1);
+                        hp--; hpDisp.innerText = hp;
+                        if (hp <= 0) endGame("失敗了，再玩一次！");
+                    }
+                    stones.forEach((s, si) => {
+                        if (Math.hypot(b.x - s.x, b.y - s.y) < 45) {
+                            b.state = 'returning';
+                            stones.splice(si, 1);
+                        }
+                    });
+                } else {
+                    let dx = (player.x - 20) - b.x;
+                    let dy = player.y - b.y;
+                    let dist = Math.hypot(dx, dy);
+                    b.x += (dx / dist) * 10;
+                    b.y += (dy / dist) * 10;
+                    if (dist < 15) {
+                        bananas.splice(bi, 1);
+                        collectedCount++;
+                        collDisp.innerText = collectedCount;
+                        if (collectedCount >= targetCount) levelUp();
+                    }
+                }
+                if (b.x < -100) bananas.splice(bi, 1);
+            });
+        }
+
+        function levelUp() {
+            if (level < 3) {
+                level++; hp = 3; collectedCount = 0;
+                targetCount = (level === 2) ? 15 : 20;
+                hpDisp.innerText = hp; collDisp.innerText = 0; lvlDisp.innerText = level;
+                isPaused = true;
+                overlay.style.display = 'flex';
+                overlayText.innerText = "好棒！進入下一關";
+                setTimeout(() => { overlay.style.display = 'none'; isPaused = false; requestAnimationFrame(draw); }, 2000);
+            } else {
+                endGame("你是香蕉小英雄！");
+            }
+        }
+
+        function endGame(txt) {
+            gameOver = true;
+            overlay.style.display = 'flex';
+            overlayText.innerHTML = txt + "<br><small style='font-size:18px'>按 F5 重新開始</small>";
+        }
+
+        function draw() {
+            if (gameOver || isPaused) return;
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // 背景裝飾
+            ctx.fillStyle = '#224411';
+            for(let i=0; i<8; i++) ctx.fillRect(i*150, 570, 30, 30);
+
+            player.draw();
+            stones.forEach(s => {
+                ctx.fillStyle = '#888';
+                ctx.beginPath(); ctx.arc(s.x, s.y, 9, 0, Math.PI*2); ctx.fill();
+            });
+            bananas.forEach(b => drawBanana(b.x, b.y, b.angle));
+            
+            update();
+            requestAnimationFrame(draw);
+        }
+
+        spawnBanana();
+        draw();
+    </script>
+</body>
+</html>
